@@ -27,6 +27,11 @@ const firebaseConfig = {
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
 
+  function setLoginMessage(msg = "") {
+    const el = document.getElementById("login-msg");
+    if (el) el.textContent = msg;
+  }
+
   function showLogin(msg = "") {
     area.innerHTML = `
       <form id="admin-login">
@@ -38,10 +43,11 @@ const firebaseConfig = {
           <label style="${lbl}">Password</label>
           <input id="admin-password" type="password" required style="${inp}">
         </div>
-        <button type="submit" style="${primaryBtn}">Login करें</button>
+        <button id="login-submit-btn" type="submit" style="${primaryBtn}">Login करें</button>
       </form>
       <p id="login-msg" style="color:#b91c1c;font-weight:700;margin-top:10px">${esc(msg)}</p>
     `;
+    bindLogin();
   }
 
   showLogin();
@@ -69,8 +75,15 @@ const firebaseConfig = {
 
     async function isAdminUser(user) {
       const uDoc = await fsM.getDoc(fsM.doc(db, "admins", user.uid));
-      if (uDoc.exists()) return uDoc.data().role === "admin" || Boolean(uDoc.data().email);
-      const q = fsM.query(fsM.collection(db, "admins"), fsM.where("email", "==", user.email));
+      if (uDoc.exists()) {
+        return uDoc.data().role === "admin";
+      }
+      if (!user.email) return false;
+      const q = fsM.query(
+        fsM.collection(db, "admins"),
+        fsM.where("email", "==", user.email),
+        fsM.where("role", "==", "admin")
+      );
       const qs = await fsM.getDocs(q);
       return !qs.empty;
     }
@@ -314,17 +327,20 @@ const firebaseConfig = {
 
     function bindLogin() {
       const f = document.getElementById("admin-login");
+      const btn = document.getElementById("login-submit-btn");
       if (!f) return;
       f.onsubmit = async e => {
         e.preventDefault();
+        const email = document.getElementById("admin-email").value.trim();
+        const pass = document.getElementById("admin-password").value;
+        setLoginMessage("Login ho raha hai...");
+        if (btn) btn.disabled = true;
         try {
-          await authM.signInWithEmailAndPassword(
-            auth,
-            document.getElementById("admin-email").value,
-            document.getElementById("admin-password").value
-          );
+          await authM.signInWithEmailAndPassword(auth, email, pass);
         } catch (err) {
-          showLogin(err.message);
+          setLoginMessage(err.message || "Login fail hua.");
+        } finally {
+          if (btn) btn.disabled = false;
         }
       };
     }
@@ -334,14 +350,19 @@ const firebaseConfig = {
       stopSubs();
       if (!user) {
         showLogin();
-        bindLogin();
         return;
       }
-      if (!(await isAdminUser(user))) {
-        showLogin("Admin अनुमति नहीं है।");
-        return;
+      try {
+        const ok = await isAdminUser(user);
+        if (!ok) {
+          await authM.signOut(auth);
+          showLogin("Admin अनुमति नहीं है।");
+          return;
+        }
+        drawDashboard(user);
+      } catch (err) {
+        showLogin(err.message || "Admin check mein error aaya.");
       }
-      drawDashboard(user);
     });
   } catch (err) {
     area.innerHTML = '<p style="color:#b91c1c;font-weight:700">' + esc(err.message) + "</p>";
